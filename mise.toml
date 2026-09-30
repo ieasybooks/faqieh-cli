@@ -1,0 +1,35 @@
+[tools]
+go = "1.27.1"
+
+[tasks.deps]
+description = "Install pinned Go modules"
+run = "go mod download"
+
+[tasks.lint]
+description = "Check Go formatting and vet"
+run = 'test -z "$(gofmt -l .)" && go vet ./...'
+
+[tasks.test]
+description = "Test API discovery and CLI behavior with the race detector"
+run = "go test -race ./..."
+
+[tasks."test:release"]
+description = "Check automatic version increments and retries"
+run = "bash .github/scripts/test-version.sh"
+
+[tasks.build]
+description = "Build a standalone CLI at tmp/faqieh"
+env = { CGO_ENABLED = "0" }
+run = "go build -trimpath -ldflags='-s -w' -o tmp/faqieh ."
+
+[tasks."build:all"]
+description = "Build six standalone release binaries and checksums in dist"
+run = "bash .github/scripts/build.sh"
+
+[tasks."spec:check"]
+description = "Run the CLI contract tests against the currently published OpenAPI document"
+run = '''
+mkdir -p tmp
+curl --fail --silent --show-error --retry 3 https://faqieh.com/api-docs/openapi.yml -o tmp/openapi.yml
+FAQIEH_TEST_SPEC=tmp/openapi.yml go test -race ./...
+'''

@@ -1,0 +1,880 @@
+# =============================================================================
+# Spec conventions
+# -----------------------------------------------------------------------------
+# Keep edits consistent with the layout below so diffs stay small and reviewers
+# always know where to look for things. `yarn openapi:lint` enforces validity
+# (broken $refs, structure); unused components only warn. These are the
+# *stylistic* rules.
+#
+# Top-level order: openapi → info → servers → tags → paths → components.
+#
+# Paths:
+#   - Grouped by resource in catalog order: speakers, channels, playlists,
+#     media, then nested resources (transcripts), then cross-resource (search).
+#   - Collection (`/resource`) listed before element (`/resource/{id}`).
+#   - Each operation declares: operationId, tags, summary, parameters, responses.
+#   - Stable camelCase operationIds become kebab-case commands in the CLI.
+#   - Responses always cover the success status and every error status the
+#     operation can actually emit (400 / 404 / 429); never document statuses
+#     the controller can't produce.
+#
+# components/parameters:
+#   - Path params first (Id, MediumId, Language), then query params
+#     (Query, Page, PerPage, Fields, Embed, Locale, IncludeEmpty).
+#   - Reused parameters live here; ad-hoc parameters are inlined on the operation.
+#
+# components/responses:
+#   - One `<Resource>Collection` per listing endpoint, then the shared error
+#     responses (BadRequest, NotFound, TooManyRequests).
+#
+# components/schemas:
+#   - Shared envelope pieces first (Pagination, Error).
+#   - Then resource schemas in catalog order (Speaker, Channel, Playlist, Medium).
+#   - Then value types (Platform, ImageUrls, DownloadUrls).
+#   - Then feature-specific schemas (TranscriptSummary, TranscriptDetail,
+#     TranscriptSegment, SearchSection).
+#
+# Naming:
+#   - JSON keys are snake_case (matches the API output).
+#   - Component names are PascalCase.
+#   - Mark nullable fields with `nullable: true`; keep `required:` minimal —
+#     only attributes that are *always* present (typically just `id`).
+# =============================================================================
+
+openapi: 3.0.3
+info:
+  title: Faqieh Public API
+  version: "1.0.0"
+  description: |
+    Public, read-only JSON API for browsing Faqieh's catalog of speakers,
+    channels, playlists, media, and transcripts.
+
+    Resource responses are JSON wrapped in a `{ "data": ... }` envelope. Collections
+    additionally include a `pagination` object and RFC 5988 `Link` headers.
+    Transcript downloads return files, errors use an `{ "error": ... }` envelope,
+    and a PDF that is still being prepared returns a JSON `status` object.
+
+    No authentication is required. Requests are rate limited per IP address.
+
+    ## Conventions
+    - **Pagination:** `?page=` and `?per_page=` (max 100). Search-mode
+      requests (any request with `q`) serve at most 100 pages: deeper
+      `page` values are clamped to 100, and `next_page` / `Link
+      rel="next"` stop at that boundary. Iterate with `next_page` or the
+      `Link` header rather than a self-incremented counter.
+    - **Search:** `?q=` (minimum 3 characters) on each collection, plus the
+      cross-type `/search` endpoint.
+    - **Partial response:** `?fields=a,b` returns only the listed attributes
+      (`id` is always included).
+    - **Embedding:** `?embed=speakers,channels` inlines related resources.
+    - **Localization:** `?locale=ar|en` or the `Accept-Language` header
+      (default `ar`); affects localized labels only, not search relevance.
+servers:
+  - url: /api/v1
+    description: Version 1
+
+tags:
+  - name: Speakers
+  - name: Channels
+  - name: Playlists
+  - name: Media
+  - name: Transcripts
+  - name: Search
+
+paths:
+  /speakers:
+    get:
+      operationId: listSpeakers
+      tags: [Speakers]
+      summary: List speakers
+      parameters:
+        - $ref: "#/components/parameters/Query"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - $ref: "#/components/parameters/Fields"
+        - $ref: "#/components/parameters/Embed"
+        - $ref: "#/components/parameters/Locale"
+        - $ref: "#/components/parameters/IncludeEmpty"
+      responses:
+        "200":
+          $ref: "#/components/responses/SpeakerCollection"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /speakers/{id}:
+    get:
+      operationId: getSpeaker
+      tags: [Speakers]
+      summary: Get a speaker
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Fields"
+        - $ref: "#/components/parameters/Embed"
+        - $ref: "#/components/parameters/Locale"
+      responses:
+        "200":
+          description: A speaker
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/Speaker" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /channels:
+    get:
+      operationId: listChannels
+      tags: [Channels]
+      summary: List channels
+      parameters:
+        - $ref: "#/components/parameters/Query"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - $ref: "#/components/parameters/Fields"
+        - $ref: "#/components/parameters/Embed"
+        - $ref: "#/components/parameters/Locale"
+        - $ref: "#/components/parameters/IncludeEmpty"
+      responses:
+        "200":
+          $ref: "#/components/responses/ChannelCollection"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /channels/{id}:
+    get:
+      operationId: getChannel
+      tags: [Channels]
+      summary: Get a channel
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Fields"
+        - $ref: "#/components/parameters/Embed"
+        - $ref: "#/components/parameters/Locale"
+      responses:
+        "200":
+          description: A channel
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/Channel" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /playlists:
+    get:
+      operationId: listPlaylists
+      tags: [Playlists]
+      summary: List playlists
+      parameters:
+        - $ref: "#/components/parameters/Query"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - $ref: "#/components/parameters/Fields"
+        - $ref: "#/components/parameters/Embed"
+        - $ref: "#/components/parameters/Locale"
+        - $ref: "#/components/parameters/IncludeEmpty"
+        - name: speaker_id
+          in: query
+          description: >-
+            Filter to playlists linked to this speaker. Takes precedence over
+            `channel_id`; an unknown id returns 404.
+          schema: { type: integer }
+        - name: channel_id
+          in: query
+          description: >-
+            Filter to playlists linked to this channel. Ignored when
+            `speaker_id` is present; an unknown id returns 404.
+          schema: { type: integer }
+      responses:
+        "200":
+          $ref: "#/components/responses/PlaylistCollection"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /playlists/{id}:
+    get:
+      operationId: getPlaylist
+      tags: [Playlists]
+      summary: Get a playlist
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Fields"
+        - $ref: "#/components/parameters/Embed"
+        - $ref: "#/components/parameters/Locale"
+      responses:
+        "200":
+          description: A playlist
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/Playlist" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /media:
+    get:
+      operationId: listMedia
+      tags: [Media]
+      summary: List media
+      description: >-
+        Browse media by publication date, or search by relevance using q.
+      parameters:
+        - $ref: "#/components/parameters/Query"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - $ref: "#/components/parameters/Fields"
+        - $ref: "#/components/parameters/Embed"
+        - $ref: "#/components/parameters/Locale"
+        - name: speaker_id
+          in: query
+          description: >-
+            Filter to media linked to this speaker. Takes precedence over
+            `channel_id` and `playlist_id`. The selected (highest-priority)
+            filter 404s on an unknown id; ignored lower-priority params are
+            not validated.
+          schema: { type: integer }
+        - name: channel_id
+          in: query
+          description: >-
+            Filter to media linked to this channel. Takes precedence over
+            `playlist_id`; ignored when `speaker_id` is present.
+          schema: { type: integer }
+        - name: playlist_id
+          in: query
+          description: >-
+            Filter to media linked to this playlist. Ignored when `speaker_id`
+            or `channel_id` is present.
+          schema: { type: integer }
+      responses:
+        "200":
+          $ref: "#/components/responses/MediumCollection"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /media/{id}:
+    get:
+      operationId: getMedium
+      tags: [Media]
+      summary: Get a medium
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Fields"
+        - $ref: "#/components/parameters/Embed"
+        - $ref: "#/components/parameters/Locale"
+      responses:
+        "200":
+          description: A medium (transcript summaries include segments_count)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/Medium" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /media/{medium_id}/transcripts:
+    get:
+      operationId: listTranscripts
+      tags: [Transcripts]
+      summary: List a medium's transcripts
+      parameters:
+        - $ref: "#/components/parameters/MediumId"
+        - $ref: "#/components/parameters/Locale"
+      responses:
+        "200":
+          description: Available transcripts for the medium
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/TranscriptSummary" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /media/{medium_id}/transcripts/{language}:
+    get:
+      operationId: getTranscript
+      tags: [Transcripts]
+      summary: Get a transcript with its segments
+      description: |
+        Segments are paginated by default. Pass `?full=true` to return every
+        segment inline (no `pagination`), or `?q=` to search within the
+        transcript (returns a cursor-style `pagination.next_page`).
+      parameters:
+        - $ref: "#/components/parameters/MediumId"
+        - $ref: "#/components/parameters/Language"
+        - $ref: "#/components/parameters/Query"
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PerPage"
+        - $ref: "#/components/parameters/Fields"
+        - name: full
+          in: query
+          description: Return all segments inline without pagination.
+          schema: { type: boolean }
+      responses:
+        "200":
+          description: A transcript with segments
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { $ref: "#/components/schemas/TranscriptDetail" }
+                  pagination: { $ref: "#/components/schemas/Pagination" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /media/{medium_id}/transcripts/{language}/download.{format}:
+    get:
+      operationId: downloadTranscript
+      tags: [Transcripts]
+      summary: Download a transcript as text, SRT, or PDF
+      description: |
+        Text and SRT are generated on the fly. The PDF is rendered
+        asynchronously and cached: when it is not yet ready the endpoint
+        returns `202 Accepted` with a `preparing` status — poll again shortly.
+      parameters:
+        - $ref: "#/components/parameters/MediumId"
+        - $ref: "#/components/parameters/Language"
+        - name: format
+          in: path
+          required: true
+          description: File format.
+          schema:
+            type: string
+            enum: [txt, srt, pdf]
+      responses:
+        "200":
+          description: The transcript file
+          content:
+            text/plain:
+              schema: { type: string }
+            application/pdf:
+              schema: { type: string, format: binary }
+        "202":
+          description: The PDF is being generated; retry shortly.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { type: string, enum: [preparing] }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+  /search:
+    get:
+      operationId: search
+      tags: [Search]
+      summary: Cross-type search preview
+      description: |
+        Searches speakers, channels, playlists, media, and transcript segments.
+        Returns a page of up to 10 results for each requested type. Pass `page`
+        to continue, following each section's `next_page` until null.
+        Restrict types with `?types=`.
+
+        `speaker_ids[]` / `channel_ids[]` filter the `media`, `playlists`, and
+        `transcripts` sections; `playlist_ids[]` filters `media` and
+        `transcripts`. Ids within one filter are ORed, filters are ANDed.
+        The `speakers` and `channels` sections ignore them.
+        Filter ids are constraints, not resources: unknown or out-of-range ids
+        match nothing instead of returning 404.
+        Each filter accepts at most 100 IDs. Oversized selections are rejected
+        before searching, without truncation.
+
+        `published_from` / `published_to` filter `media` and `transcripts` by
+        their media publication date. Either inclusive UTC date boundary may be
+        supplied. The other sections ignore them.
+
+        `duration_min` / `duration_max` filter `media` and `transcripts` by the
+        full recording's duration in whole seconds, with inclusive bounds.
+        Either bound may be omitted. Recordings with unknown durations do not
+        match an active range. The other sections ignore these parameters.
+
+        Discover filter ids via `/speakers?q=<term>&include_empty=true&fields=id,name`,
+        `/channels?q=<term>&include_empty=true&fields=id,name`, and
+        `/playlists?q=<term>&include_empty=true&fields=id,title` (without
+        `include_empty=true` those endpoints hide zero-hour records that can
+        still appear in facets), or pass `facets=true` for counted options.
+        Each filter's facet options are constrained by the selections in the
+        other filters, never its own — so alternatives within a filter stay visible.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: Full-text query (minimum 3 searchable characters, maximum 500 characters including whitespace).
+          schema: { type: string, maxLength: 500 }
+        - name: types
+          in: query
+          description: >-
+            Comma-separated subset of `speakers,channels,playlists,media,transcripts`.
+            Defaults to all.
+          schema: { type: string }
+        - $ref: "#/components/parameters/Page"
+        - name: speaker_ids[]
+          in: query
+          description: Only return results linked to any of these speakers.
+          schema:
+            type: array
+            maxItems: 100
+            items: { type: integer }
+        - name: channel_ids[]
+          in: query
+          description: Only return results linked to any of these channels.
+          schema:
+            type: array
+            maxItems: 100
+            items: { type: integer }
+        - name: playlist_ids[]
+          in: query
+          description: >-
+            Only return media and transcript results belonging to any of these
+            playlists. The `playlists` section ignores it.
+          schema:
+            type: array
+            maxItems: 100
+            items: { type: integer }
+        - name: published_from
+          in: query
+          description: >-
+            Inclusive earliest media publication date, as a Gregorian
+            `YYYY-MM-DD` UTC calendar date (years 0001-9999). Applies to media
+            and transcripts.
+          schema: { type: string, format: date }
+        - name: published_to
+          in: query
+          description: >-
+            Inclusive latest media publication date, as a Gregorian
+            `YYYY-MM-DD` UTC calendar date (years 0001-9999). Applies to media
+            and transcripts.
+          schema: { type: string, format: date }
+        - name: duration_min
+          in: query
+          description: >-
+            Inclusive minimum full recording duration in whole seconds. Applies
+            to media and transcripts. Must be less than or equal to duration_max
+            when both are supplied.
+          schema: { type: integer, minimum: 0, maximum: 2147483647 }
+        - name: duration_max
+          in: query
+          description: >-
+            Inclusive maximum full recording duration in whole seconds. Applies
+            to media and transcripts.
+          schema: { type: integer, minimum: 0, maximum: 2147483647 }
+        - name: facets
+          in: query
+          description: >-
+            Add per-filter facet options to each filterable section. Up to 50
+            options ordered by count. Transcript counts are approximate
+            distinct-media counts selected from candidates ranked by
+            matching-segment frequency.
+          schema: { type: boolean }
+        - $ref: "#/components/parameters/Locale"
+      responses:
+        "200":
+          description: Search results grouped by type
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [query, data]
+                properties:
+                  query: { type: string }
+                  data:
+                    type: object
+                    additionalProperties: { $ref: "#/components/schemas/SearchSection" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+
+components:
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer }
+    MediumId:
+      name: medium_id
+      in: path
+      required: true
+      schema: { type: integer }
+    Language:
+      name: language
+      in: path
+      required: true
+      description: Two-letter language code (e.g. `ar`, `en`).
+      schema: { type: string, pattern: "^[a-z]{2}$" }
+    Query:
+      name: q
+      in: query
+      description: Full-text query (minimum 3 searchable characters, maximum 500 characters including whitespace).
+      schema: { type: string, maxLength: 500 }
+    Page:
+      name: page
+      in: query
+      description: >-
+        Page number. Search-mode requests (with `q`) are clamped to page 100;
+        `current_page` in the response reflects the served page.
+      schema: { type: integer, minimum: 1 }
+    PerPage:
+      name: per_page
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 10 }
+    Fields:
+      name: fields
+      in: query
+      description: Comma-separated attribute whitelist; `id` is always included.
+      schema: { type: string }
+    Embed:
+      name: embed
+      in: query
+      description: Comma-separated associations to inline (e.g. `speakers,channels`).
+      schema: { type: string }
+    Locale:
+      name: locale
+      in: query
+      schema: { type: string, enum: [ar, en] }
+    IncludeEmpty:
+      name: include_empty
+      in: query
+      description: Include speakers, channels, and playlists with no linked media. By default only records with media_count greater than zero are listed.
+      schema: { type: boolean }
+
+  responses:
+    SpeakerCollection:
+      description: A page of speakers
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data, pagination]
+            properties:
+              data:
+                type: array
+                items: { $ref: "#/components/schemas/Speaker" }
+              pagination: { $ref: "#/components/schemas/Pagination" }
+    ChannelCollection:
+      description: A page of channels
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data, pagination]
+            properties:
+              data:
+                type: array
+                items: { $ref: "#/components/schemas/Channel" }
+              pagination: { $ref: "#/components/schemas/Pagination" }
+    PlaylistCollection:
+      description: A page of playlists
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data, pagination]
+            properties:
+              data:
+                type: array
+                items: { $ref: "#/components/schemas/Playlist" }
+              pagination: { $ref: "#/components/schemas/Pagination" }
+    MediumCollection:
+      description: A page of media
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [data, pagination]
+            properties:
+              data:
+                type: array
+                items: { $ref: "#/components/schemas/Medium" }
+              pagination: { $ref: "#/components/schemas/Pagination" }
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    TooManyRequests:
+      description: Rate limit exceeded
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Pagination:
+      type: object
+      description: >-
+        Page metadata. Collection and default transcript responses include the
+        full set; transcript search responses include only `next_page`.
+        In search mode `total_pages` is capped at 100 and `next_page` is null
+        on the last served page, while `total_count` (and the `X-Total-Count`
+        header) keep the full hit count — so `total_pages` can be smaller
+        than `ceil(total_count / per_page)` on deep result sets.
+      properties:
+        current_page: { type: integer }
+        per_page: { type: integer }
+        total_count: { type: integer }
+        total_pages: { type: integer }
+        next_page: { type: integer, nullable: true }
+        prev_page: { type: integer, nullable: true }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [status, code, message, documentation_url]
+          properties:
+            status: { type: integer }
+            code: { type: string }
+            message: { type: string }
+            documentation_url:
+              type: string
+              format: uri
+              description: Link to the API reference.
+    Speaker:
+      type: object
+      required: [id]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        bio: { type: string, nullable: true }
+        countries:
+          type: array
+          description: Country codes and localized names, ordered by ISO code. Names follow the response locale. An empty array means unassigned.
+          items:
+            type: object
+            required: [code, name]
+            additionalProperties: false
+            properties:
+              code: { type: string, pattern: "^[A-Z]{2}$", description: ISO 3166-1 alpha-2 code. }
+              name: { type: string }
+        channels_count: { type: integer }
+        media_count: { type: integer }
+        playlists_count: { type: integer }
+        hours_count: { type: integer }
+        social_links:
+          type: object
+          additionalProperties: { type: string }
+        image_urls:
+          $ref: "#/components/schemas/ImageUrls"
+        channels:
+          type: array
+          items: { $ref: "#/components/schemas/Channel" }
+    Channel:
+      type: object
+      required: [id]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        description: { type: string, nullable: true }
+        platform: { $ref: "#/components/schemas/Platform" }
+        platform_id: { type: string }
+        source_available: { type: boolean }
+        source_unavailable_at: { type: string, format: date-time, nullable: true }
+        media_count: { type: integer }
+        hours_count: { type: integer }
+        playlists_count: { type: integer }
+        speakers_count: { type: integer }
+        platform_label: { type: string }
+        url: { type: string, nullable: true }
+        profile_urls:
+          $ref: "#/components/schemas/ImageUrls"
+        cover_url: { type: string, nullable: true }
+        speakers:
+          type: array
+          items: { $ref: "#/components/schemas/Speaker" }
+    Playlist:
+      type: object
+      required: [id]
+      properties:
+        id: { type: integer }
+        title: { type: string }
+        description: { type: string, nullable: true }
+        platform: { $ref: "#/components/schemas/Platform" }
+        platform_id: { type: string }
+        dominant_color: { type: string, nullable: true }
+        published_at: { type: string, format: date-time, nullable: true }
+        source_available: { type: boolean }
+        source_unavailable_at: { type: string, format: date-time, nullable: true }
+        media_count: { type: integer }
+        hours_count: { type: integer }
+        channels_count: { type: integer }
+        speakers_count: { type: integer }
+        platform_label: { type: string }
+        url: { type: string, nullable: true }
+        thumbnail_urls:
+          $ref: "#/components/schemas/ImageUrls"
+        speakers:
+          type: array
+          items: { $ref: "#/components/schemas/Speaker" }
+        channels:
+          type: array
+          items: { $ref: "#/components/schemas/Channel" }
+    Medium:
+      type: object
+      required: [id]
+      properties:
+        id: { type: integer }
+        title: { type: string }
+        description: { type: string, nullable: true }
+        platform: { $ref: "#/components/schemas/Platform" }
+        platform_id: { type: string }
+        audio_url: { type: string, nullable: true }
+        duration: { type: integer, nullable: true }
+        published_at: { type: string, format: date-time, nullable: true }
+        source_available: { type: boolean }
+        source_unavailable_at: { type: string, format: date-time, nullable: true }
+        speakers_count: { type: integer }
+        channels_count: { type: integer }
+        playlists_count: { type: integer }
+        platform_label: { type: string }
+        url: { type: string, nullable: true }
+        duration_label: { type: string, nullable: true }
+        has_audio: { type: boolean }
+        has_transcript: { type: boolean }
+        thumbnail_urls:
+          $ref: "#/components/schemas/ImageUrls"
+        transcripts:
+          type: array
+          items: { $ref: "#/components/schemas/TranscriptSummary" }
+        speakers:
+          type: array
+          items: { $ref: "#/components/schemas/Speaker" }
+        channels:
+          type: array
+          items: { $ref: "#/components/schemas/Channel" }
+        playlists:
+          type: array
+          items: { $ref: "#/components/schemas/Playlist" }
+    Platform:
+      type: string
+      enum: [youtube, faqieh]
+    ImageUrls:
+      type: object
+      nullable: true
+      additionalProperties: { type: string, format: uri }
+    DownloadUrls:
+      type: object
+      required: [txt, srt, pdf]
+      properties:
+        txt: { type: string, format: uri }
+        srt: { type: string, format: uri }
+        pdf: { type: string, format: uri }
+    TranscriptSummary:
+      type: object
+      required: [language, download_urls]
+      properties:
+        language: { type: string }
+        segments_count: { type: integer }
+        download_urls: { $ref: "#/components/schemas/DownloadUrls" }
+    TranscriptDetail:
+      type: object
+      required: [language, medium_id, segments_count, download_urls, segments]
+      properties:
+        language: { type: string }
+        medium_id: { type: integer }
+        segments_count: { type: integer }
+        download_urls: { $ref: "#/components/schemas/DownloadUrls" }
+        segments:
+          type: array
+          items: { $ref: "#/components/schemas/TranscriptSegment" }
+    TranscriptSegment:
+      type: object
+      required: [id]
+      properties:
+        id: { type: integer }
+        content: { type: string, nullable: true }
+        highlighted_content:
+          type: string
+          nullable: true
+          description: >-
+            Content with `<mark>` tags around query matches, as rendered by
+            the web UI. Null when the segment is not part of a search result
+            (for example plain transcript listings).
+        start_time: { type: number }
+        end_time: { type: number }
+        formatted_timestamp: { type: string }
+    TranscriptSearchResult:
+      type: object
+      description: >-
+        Segment hit returned by the global /search endpoint when types
+        includes `transcripts`. Carries enough context (`medium_id`,
+        `medium_title`, `medium_url`, `transcript_id`, `language`,
+        `transcript_url`) for a client to navigate back to the medium
+        or fetch the surrounding transcript.
+      required: [id, transcript_id, language, medium_id, medium_title, medium_url, transcript_url]
+      properties:
+        id: { type: integer }
+        content: { type: string, nullable: true }
+        highlighted_content:
+          type: string
+          nullable: true
+          description: >-
+            Content with `<mark>` tags around query matches, as rendered by
+            the web UI. Null when the segment is not part of a search result
+            (for example plain transcript listings).
+        start_time: { type: number }
+        end_time: { type: number }
+        formatted_timestamp: { type: string }
+        transcript_id: { type: integer }
+        language: { type: string }
+        medium_id: { type: integer }
+        medium_title: { type: string }
+        medium_url: { type: string, format: uri }
+        transcript_url: { type: string, format: uri }
+    SearchSection:
+      type: object
+      required: [results, next_page]
+      properties:
+        results:
+          type: array
+          items: { type: object }
+        next_page: { type: integer, nullable: true }
+        facets:
+          type: object
+          description: >-
+            Present only with `?facets=true`, and only on the filterable
+            sections (`media`, `playlists`, `transcripts`).
+          required: [speakers, channels]
+          additionalProperties: false
+          properties:
+            speakers:
+              type: array
+              maxItems: 50
+              items: { $ref: "#/components/schemas/FacetOption" }
+            playlists:
+              type: array
+              maxItems: 50
+              items: { $ref: "#/components/schemas/FacetOption" }
+            channels:
+              type: array
+              maxItems: 50
+              items: { $ref: "#/components/schemas/FacetOption" }
+    FacetOption:
+      type: object
+      required: [id, name, count]
+      additionalProperties: false
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        count: { type: integer }

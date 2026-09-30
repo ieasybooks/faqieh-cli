@@ -1,0 +1,81 @@
+name: CLI checks and releases
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Serialize main runs so only one release chooses the next version at a time.
+concurrency:
+  group: cli-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v3
+      - run: mise deps
+      - run: mise lint
+      - run: mise test
+      - run: mise test:release
+      - run: mise build
+      - name: Check all six platform builds
+        if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
+        run: mise build:all
+
+  release:
+    needs: check
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Choose the version
+        id: version
+        run: |
+          tag=$(bash .github/scripts/next-version.sh)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "number=${tag#v}" >> "$GITHUB_OUTPUT"
+          published=$(gh release view "$tag" --json isDraft --jq '.isDraft == false' 2>/dev/null || true)
+          echo "published=${published:-false}" >> "$GITHUB_OUTPUT"
+      - uses: jdx/mise-action@v3
+        if: steps.version.outputs.published != 'true'
+      - run: mise deps
+        if: steps.version.outputs.published != 'true'
+      - name: Build versioned binaries
+        if: steps.version.outputs.published != 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.number }}
+        run: |
+          mise build:all
+          dist/faqieh-linux-amd64 --version
+          cd dist
+          sha256sum --check SHA256SUMS
+      - name: Publish a complete release
+        if: steps.version.outputs.published != 'true'
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if ! git rev-parse --verify --quiet "refs/tags/$RELEASE_TAG" >/dev/null; then
+            git tag "$RELEASE_TAG"
+            git push origin "$RELEASE_TAG"
+          fi
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --verify-tag --draft \
+              --title "Faqieh CLI $RELEASE_TAG" --generate-notes
+          fi
+          gh release upload "$RELEASE_TAG" dist/faqieh-* dist/SHA256SUMS --clobber
+          gh release edit "$RELEASE_TAG" --draft=false --latest
