@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"os"
 	"regexp"
 	"strings"
 
+	"github.com/mattn/go-isatty"
 	restish "github.com/rest-sh/restish/v2"
 )
 
@@ -40,6 +42,32 @@ func (w quietDiagnostics) Write(data []byte) (int, error) {
 	return w.Writer.Write(data)
 }
 
+// Style the cleaned help using the real destination, not the capture buffer.
+// Keep Restish's color policy and leave fenced API examples untouched.
+func colorHelp(stdout io.Writer, text string) string {
+	if os.Getenv("NO_COLOR") != "" || os.Getenv("NOCOLOR") != "" {
+		return text
+	}
+	if os.Getenv("COLOR") == "" {
+		file, ok := stdout.(*os.File)
+		if !ok || !(isatty.IsTerminal(file.Fd()) || isatty.IsCygwinTerminal(file.Fd())) {
+			return text
+		}
+	}
+	lines := strings.Split(text, "\n")
+	inCode := false
+	for i, line := range lines {
+		if strings.HasPrefix(line, "```") {
+			inCode = !inCode
+		}
+		if !inCode && line != "" && line == strings.TrimSpace(line) &&
+			(strings.HasSuffix(line, ":") || i+1 < len(lines) && strings.HasPrefix(lines[i+1], "  ")) {
+			lines[i] = "\x1b[36m" + line + "\x1b[0m"
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 // Only help, version text, and completion scripts are buffered for presentation.
 func runInfo(cli *restish.CLI, args []string, command string, help bool) error {
 	stdout := cli.Stdout
@@ -61,15 +89,19 @@ func runInfo(cli *restish.CLI, args []string, command string, help bool) error {
 	if command == "--version" && !isHelp {
 		text = strings.ReplaceAll(text, "faqieh version ", "Faqieh version ")
 	}
-	if _, err := io.WriteString(stdout, publicText(text)); err != nil {
-		return err
-	}
+	output.Reset()
+	output.WriteString(publicText(text))
 	if isHelp && command != "completion" && command != "version" {
-		fmt.Fprintln(stdout, "\nFaqieh options (one page of JSON by default):")
+		fmt.Fprintln(&output, "\nFaqieh options (one page of JSON by default):")
 		for _, flag := range friendlyFlags {
-			fmt.Fprintf(stdout, "  --%-16s %s\n", flag.name, flag.usage)
+			fmt.Fprintf(&output, "  --%-16s %s\n", flag.name, flag.usage)
 		}
-		fmt.Fprintln(stdout, "  --help, -h         Show help\n  --help-all         Show full API documentation and options\n  --version          Print the Faqieh version")
+		fmt.Fprintln(&output, "  --help, -h         Show help\n  --help-all         Show full API documentation and options\n  --version          Print the Faqieh version")
 	}
-	return nil
+	text = output.String()
+	if isHelp {
+		text = colorHelp(stdout, text)
+	}
+	_, err := io.WriteString(stdout, text)
+	return err
 }

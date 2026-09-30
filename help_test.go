@@ -98,3 +98,41 @@ func TestQuietDiagnostics(t *testing.T) {
 		}
 	}
 }
+
+func TestHelpColors(t *testing.T) {
+	testAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("help sent an API request: %s", r.URL)
+	})
+	for _, tc := range []struct {
+		name, color, noColor, noColorLegacy string
+		wantColor                           bool
+	}{
+		{"redirected", "", "", "", false},
+		{"forced", "1", "", "", true},
+		{"disabled", "1", "1", "", false},
+		{"disabled legacy", "1", "", "1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("COLOR", tc.color)
+			t.Setenv("NO_COLOR", tc.noColor)
+			t.Setenv("NOCOLOR", tc.noColorLegacy)
+			for _, args := range [][]string{{"--help"}, {"list-speakers", "--help-all"}, {"completion", "--help"}, {"version", "--help"}} {
+				out, err := execute(t, args...)
+				if err != nil || ansiColor.MatchString(out) != tc.wantColor {
+					t.Fatalf("help %v: output=%q error=%v", args, out, err)
+				}
+				plain := ansiColor.ReplaceAllString(out, "")
+				assertPublicHelp(t, plain)
+				if !strings.Contains(plain, "\nUsage:\n  faqieh") {
+					t.Fatalf("help layout changed: %s", out)
+				}
+			}
+			for _, args := range [][]string{{"--version"}, {"completion", "bash"}} {
+				out, err := execute(t, args...)
+				if err != nil || ansiColor.MatchString(out) {
+					t.Fatalf("colored non-help output %v: output=%q error=%v", args, out, err)
+				}
+			}
+		})
+	}
+}

@@ -2,7 +2,10 @@ module github.com/ieasybooks/faqieh-cli
 
 go 1.27.0
 
-require github.com/rest-sh/restish/v2 v2.3.0
+require (
+	github.com/mattn/go-isatty v0.0.20
+	github.com/rest-sh/restish/v2 v2.3.0
+)
 
 require (
 	github.com/alecthomas/chroma/v2 v2.23.1 // indirect
@@ -32,7 +35,6 @@ require (
 	github.com/itchyny/gojq v0.12.19 // indirect
 	github.com/itchyny/timefmt-go v0.1.8 // indirect
 	github.com/lucasb-eyer/go-colorful v1.3.0 // indirect
-	github.com/mattn/go-isatty v0.0.20 // indirect
 	github.com/mattn/go-runewidth v0.0.20 // indirect
 	github.com/microcosm-cc/bluemonday v1.0.27 // indirect
 	github.com/muesli/reflow v0.3.0 // indirect
