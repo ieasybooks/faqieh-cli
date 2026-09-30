@@ -38,10 +38,10 @@ faqieh search --help
 | `--all` | Fetch up to 25 pages |
 | `--all --max-pages N` | Set the page limit; `0` means unlimited |
 | `-f 'EXPRESSION'` | Filter with jq or shorthand |
-| `--help-all` | Show advanced Restish options |
+| `--help-all` | Show full API documentation and options |
 
 Multiple pages keep their JSON envelopes. Reaching the cap warns and returns successful partial results.
-For large IDs, use `--rsh-filter-lang jq`; shorthand can reject them, including in array projections.
+For large IDs, use `--filter-lang jq`; shorthand can reject them, including in array projections.
 
 ## Download transcripts
 

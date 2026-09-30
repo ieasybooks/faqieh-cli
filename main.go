@@ -25,7 +25,7 @@ func main() {
 func newCLI() *restish.CLI {
 	cli := restish.New()
 	cli.SetCommandName("faqieh")
-	cli.SetCommandDescription("Browse Faqieh's public API", "")
+	cli.SetCommandDescription("Browse Faqieh's public API", "Browse Faqieh's public API: speakers, channels, playlists, media, and transcripts.")
 	cli.SetVersion(version)
 	cli.SetDefaultConfig(&restish.Config{APIs: map[string]*restish.APIConfig{
 		"faqieh": {
@@ -33,7 +33,7 @@ func newCLI() *restish.CLI {
 			SpecURL: env("FAQIEH_SPEC_URL", "https://faqieh.com/api-docs/openapi.yml"),
 		},
 	}})
-	cli.SetCommandSurface(restish.CommandSurface{PromotedAPI: "faqieh"})
+	cli.SetCommandSurface(restish.CommandSurface{PromotedAPI: "faqieh", HideSupportCommands: true})
 	cli.AddContentType(jsonContentType(false))
 	cli.AddLinkParser(paginationLinks{})
 	cli.AddFormatter("download", &transcriptDownload{})

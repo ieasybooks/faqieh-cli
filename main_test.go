@@ -20,7 +20,7 @@ func execute(t *testing.T, args ...string) (string, error) {
 	cli.SetSignalHandling(false)
 	var stdout, stderr bytes.Buffer
 	cli.Stdin, cli.Stdout, cli.Stderr = strings.NewReader(""), &stdout, &stderr
-	args = append([]string{"faqieh", "--rsh-retry", "0", "--rsh-timeout", "2s", "--rsh-no-cache"}, args...)
+	args = append([]string{"faqieh", "--retry", "0", "--timeout", "2s", "--no-cache"}, args...)
 	err := runCLI(cli, args)
 	if stderr.Len() > 0 {
 		t.Log(stderr.String())
@@ -181,7 +181,7 @@ func TestCheckedDownloads(t *testing.T) {
 		name, format, contentType, body, errorText string
 		status                                     int
 	}{
-		{"PDF", "pdf", "application/pdf", "%PDF-1.7\n\x00\xff\n%%EOF\n", "", 200},
+		{"PDF", "pdf", "application/pdf", "%PDF-1.7\n\x00\xff\nRestish --rsh-no-cache\n%%EOF\n", "", 200},
 		{"TXT", "txt", "text/plain; charset=utf-8", "العلم\n", "", 200},
 		{"SRT", "srt", "text/plain; charset=utf-8", "1\n00:00:01,000 --> 00:00:02,000\nالعلم\n", "", 200},
 		{"pending", "pdf", "application/json", `{"status":"preparing"}`, "being prepared", 202},

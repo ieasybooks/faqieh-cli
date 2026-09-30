@@ -16,7 +16,7 @@ import (
 const maxSafeNumber = 1<<53 - 1
 
 func numberPrecisionError() error {
-	return fmt.Errorf("shorthand predicates require response numbers and numeric literals within ±(2^53-1); use jq (--rsh-filter-lang jq) for larger values")
+	return fmt.Errorf("shorthand predicates require response numbers and numeric literals within ±(2^53-1); use jq (--filter-lang jq) for larger values")
 }
 
 type filterOptions struct{ expression, language string }

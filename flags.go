@@ -19,6 +19,22 @@ var friendlyFlags = []struct{ name, target, usage string }{
 	{"no-cache", "--rsh-no-cache", "Bypass the HTTP response cache"},
 	{"max-pages", "--rsh-max-pages", "Limit --all to this many pages (default: 25; 0 = unlimited)"},
 	{"retry", "--rsh-retry", "Retry attempts (0 = disable)"},
+	{"output", "--rsh-output-format", "Output format (-o), e.g. json, table, yaml, download"},
+	{"filter", "--rsh-filter", "Filter expression (-f)"},
+	{"filter-lang", "--rsh-filter-lang", "Filter language: jq or shorthand"},
+	{"columns", "--rsh-columns", "Table columns, e.g. id,name"},
+	{"sort-by", "--rsh-sort-by", "Sort table rows by this column"},
+	{"verbose", "--rsh-verbose", "Show request/response headers (-v); -vv adds TLS details"},
+	{"silent", "--rsh-silent", "Suppress output (-S); use the exit status"},
+	{"header", "--rsh-header", "Request header (-H), e.g. 'Name: Value' (repeatable)"},
+	{"query", "--rsh-query", "Extra query parameter (-q), e.g. 'key=value' (repeatable)"},
+	{"server", "--rsh-server", "Override the API scheme and host (-s)"},
+	{"print", "--rsh-print", "Output parts: h=headers, b=body, p=pretty, c=color"},
+	{"headers", "--rsh-headers", "Show response headers"},
+	{"status", "--rsh-status", "Show the HTTP status"},
+	{"max-items", "--rsh-max-items", "Maximum items to fetch (0 = unlimited)"},
+	{"max-body-size", "--rsh-max-body-size", "Maximum response size in MiB (0 = default)"},
+	{"retry-max-wait", "--rsh-retry-max-wait", "Maximum retry delay, e.g. 1m"},
 }
 
 const tableProjection = `[.body | (if type == "array" then .[] else . end) | .data |
@@ -28,16 +44,37 @@ const tableProjection = `[.body | (if type == "array" then .[] else . end) | .da
 
 const nativeValueFlags = "Hqsocftp"
 
-func runCLI(cli *restish.CLI, args []string) error {
+func runCLI(cli *restish.CLI, args []string) (err error) {
+	stderr := cli.Stderr
+	cli.Stderr = quietDiagnostics{stderr}
+	defer func() {
+		cli.Stderr = stderr
+		cli.SetCommandSurface(restish.CommandSurface{PromotedAPI: "faqieh", HideSupportCommands: true})
+		if err != nil {
+			err = fmt.Errorf("%s", publicFlags.Replace(err.Error()))
+		}
+	}()
 	args, command, format, all, help, filter, err := friendlyArgs(args)
 	if err != nil {
 		return err
 	}
+	switch command {
+	case "auth", "cache", "config", "doctor":
+		return fmt.Errorf("unknown command %q; run faqieh --help", command)
+	}
 	if command == "__complete" || command == "__completeNoDesc" {
 		return completeCLI(cli, args, command == "__completeNoDesc")
 	}
+	if command == "completion" || command == "version" {
+		// Enable only the requested utility; the API surface has no support commands.
+		cli.SetCommandSurface(restish.CommandSurface{PromotedAPI: "faqieh"})
+	}
+	if command == "completion" && !help && slices.Contains(args, "install") {
+		// Installation prompts must stream, and actual filesystem paths stay intact.
+		return cli.Run(args)
+	}
 	switch command {
-	case "", "help", "auth", "cache", "completion", "config", "doctor", "version":
+	case "", "help", "completion", "version", "--version":
 	default:
 		if !help {
 			guarded, err := filter.guardNumbers()
@@ -58,23 +95,17 @@ func runCLI(cli *restish.CLI, args []string) error {
 			return runDownload(cli, args)
 		}
 	}
-	if err := cli.Run(args); err != nil {
-		return err
+	if help || command == "" || command == "help" || command == "completion" || command == "version" || command == "--version" {
+		return runInfo(cli, args, command, help)
 	}
-	if help || command == "" || command == "help" {
-		fmt.Fprintln(cli.Stdout, "\nFaqieh options (one page of JSON by default):")
-		for _, flag := range friendlyFlags {
-			fmt.Fprintf(cli.Stdout, "  --%-12s %s\n", flag.name, flag.usage)
-		}
-		fmt.Fprintln(cli.Stdout, "  -o FORMAT      Other formats, including yaml and download\n  -f EXPRESSION  Filter the response with jq or shorthand")
-	}
-	return nil
+	return cli.Run(args)
 }
 
 // Restish requires API values starting with '-' to use --name=value. Preserve
 // those tokens, everything after '--', and values of its native global flags.
 func friendlyArgs(args []string) (out []string, command, format string, all, help bool, filter filterOptions, err error) {
-	var helpAll, versionFlag bool
+	var helpAll, helpCommand, versionFlag bool
+	versionIndex := 0
 	format = env("RSH_OUTPUT_FORMAT", "json")
 	filter.expression = env("RSH_FILTER", "")
 	out = []string{"faqieh"}
@@ -84,7 +115,16 @@ func friendlyArgs(args []string) (out []string, command, format string, all, hel
 	for i := 1; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" || (strings.HasPrefix(command, "__complete") && i == len(args)-1) {
-			out = append(out, args[i:]...)
+			// Translate attached value completions without evaluating partial flags.
+			for _, flag := range friendlyFlags {
+				prefix := "--" + flag.name + "="
+				if flag.target != "" && !strings.Contains(flag.target, "=") && strings.HasPrefix(arg, prefix) {
+					arg = flag.target + "=" + strings.TrimPrefix(arg, prefix)
+					break
+				}
+			}
+			out = append(out, arg)
+			out = append(out, args[i+1:]...)
 			break
 		}
 		// Split shorthand groups before tracking values: -votable becomes
@@ -137,9 +177,16 @@ func friendlyArgs(args []string) (out []string, command, format string, all, hel
 			if hasValue {
 				*target, _ = strconv.ParseBool(value) // Restish reports invalid values.
 			}
+			if name == "--version" {
+				versionIndex = len(out) - 1
+				if !hasValue {
+					out[versionIndex] = "--version=true"
+				}
+			}
 		}
-		if !strings.HasPrefix(arg, "-") && command == "" {
+		if !strings.HasPrefix(arg, "-") && (command == "" || command == "help") {
 			command = arg
+			helpCommand = helpCommand || command == "help"
 		}
 		name, value, hasValue = strings.Cut(arg, "=")
 		if len(arg) > 2 && arg[0] == '-' && strings.ContainsRune(nativeValueFlags, rune(arg[1])) {
@@ -161,9 +208,11 @@ func friendlyArgs(args []string) (out []string, command, format string, all, hel
 			}
 		}
 	}
-	help = help || helpAll
-	if versionFlag {
-		command = "version"
+	help = help || helpAll || helpCommand
+	if versionFlag && !help {
+		command = "--version"
+		// Only a live version request may skip loading the API command tree.
+		out[versionIndex] = "--version"
 	}
 	return
 }
@@ -187,6 +236,19 @@ func nativeFlagTakesValue(arg string) bool {
 // Cobra's shell scripts call this protocol for dynamic completions. Only this
 // metadata is buffered; API responses and downloads always keep their bytes.
 func completeCLI(cli *restish.CLI, args []string, noDescription bool) error {
+	target := ""
+	for i := 1; i < len(args)-1; i++ {
+		arg := args[i]
+		if nativeFlagTakesValue(arg) {
+			i++
+		} else if !strings.HasPrefix(arg, "-") && arg != "__complete" && arg != "__completeNoDesc" {
+			target = arg
+			break
+		}
+	}
+	if target == "completion" || target == "version" {
+		cli.SetCommandSurface(restish.CommandSurface{PromotedAPI: "faqieh"})
+	}
 	stdout := cli.Stdout
 	var output bytes.Buffer
 	cli.Stdout = &output
@@ -198,7 +260,7 @@ func completeCLI(cli *restish.CLI, args []string, noDescription bool) error {
 	flags := strings.HasPrefix(prefix, "-") && !strings.Contains(prefix, "=") &&
 		!nativeFlagTakesValue(args[len(args)-2]) && !slices.Contains(args[:len(args)-1], "--")
 	for _, line := range strings.Split(strings.TrimSuffix(output.String(), "\n"), "\n") {
-		if flags && strings.HasPrefix(line, "--rsh-") && !strings.HasPrefix(prefix, "--rsh-") {
+		if strings.HasPrefix(line, "--rsh-") {
 			continue
 		}
 		if flags && strings.HasPrefix(line, ":") {
@@ -212,7 +274,14 @@ func completeCLI(cli *restish.CLI, args []string, noDescription bool) error {
 				}
 			}
 		}
-		fmt.Fprintln(stdout, line)
+		if target == "" && !slices.Contains(args[:len(args)-1], "--") && strings.HasPrefix(line, ":") && strings.HasPrefix("version", prefix) {
+			fmt.Fprint(stdout, "version")
+			if !noDescription {
+				fmt.Fprint(stdout, "\tPrint the Faqieh version")
+			}
+			fmt.Fprintln(stdout)
+		}
+		fmt.Fprintln(stdout, publicText(line))
 	}
 	return nil
 }

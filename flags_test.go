@@ -92,6 +92,9 @@ func TestFriendlyPaginationAndOutput(t *testing.T) {
 		{[]string{"--table", "-vo", "json"}, 1, true},
 		{[]string{"--table", "-vojson"}, 1, true},
 		{[]string{"--table", "-vo=json"}, 1, true},
+		{[]string{"--output", "table"}, 1, false},
+		{[]string{"--table", "--output=json"}, 1, true},
+		{[]string{"--output=table", "--json"}, 1, true},
 	} {
 		t.Run(strings.Join(tc.flags, " "), func(t *testing.T) {
 			calls.Store(0)
@@ -300,13 +303,15 @@ func TestFriendlyHelpAndCompletion(t *testing.T) {
 	server, _, _ := testAPI(t, func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("help/completion sent an API request: %s", r.URL)
 	})
-	for _, args := range [][]string{{"--help"}, {"list-speakers", "--help"}, {"help", "list-speakers"}, {"list-speakers", "--help-all"},
+	for _, args := range [][]string{nil, {"help"}, {"--help"}, {"--help", "--version"}, {"--version", "--help"}, {"--version", "--version=false", "--help"},
+		{"--help-all"}, {"list-speakers", "--help"}, {"help", "list-speakers"}, {"list-speakers", "--help-all"},
 		{"download-transcript", "-o", "download", "--help"}, {"download-transcript", "-hvodownload"},
 		{"download-transcript", "-o", "download", "--help=true"}, {"download-transcript", "-o", "download", "--help-all=true", "-h=false"}} {
 		out, err := execute(t, args...)
 		if err != nil || !strings.Contains(out, "--all") || !strings.Contains(out, "--table") {
 			t.Fatalf("help %v: output=%q error=%v", args, out, err)
 		}
+		assertPublicHelp(t, out)
 	}
 	server.Close() // Cached spec still supplies parameter help and completion.
 	for _, tc := range []struct {
@@ -319,12 +324,21 @@ func TestFriendlyHelpAndCompletion(t *testing.T) {
 		{[]string{"__complete", "list-speakers", "--table", "--"}, "--timeout\t"},
 		{[]string{"__complete", "list-speakers", "-o", "j"}, "json\n"},
 		{[]string{"__complete", "list-speakers", "-vo", "j"}, "json\n"},
-		{[]string{"__complete", "list-speakers", "--rsh-col"}, "--rsh-columns\t"},
+		{[]string{"__complete", "list-speakers", "--col"}, "--columns\t"},
+		{[]string{"__complete", "list-speakers", "--filter-lang", "j"}, "jq\n"},
+		{[]string{"__complete", "list-speakers", "--filter-lang=j"}, "jq\n"},
+		{[]string{"__complete", "list-speakers", "--output", "j"}, "json\n"},
+		{[]string{"__complete", "list-speakers", "--output=j"}, "json\n"},
+		{[]string{"__complete", "ver"}, "version\tPrint the Faqieh version\n"},
+		{[]string{"__complete", "--timeout=2s", "ver"}, "version\tPrint the Faqieh version\n"},
+		{[]string{"__complete", "completion", ""}, "install\t"},
+		{[]string{"__complete", "--timeout", "2s", "completion", ""}, "install\t"},
 	} {
 		out, err := execute(t, tc.args...)
 		if err != nil || !strings.Contains(out, tc.want) {
 			t.Fatalf("completion %v: output=%q error=%v", tc.args, out, err)
 		}
+		assertPublicHelp(t, out)
 	}
 	out, err := execute(t, "__complete", "search", "--", "--ta")
 	if err != nil || strings.Contains(out, "--table") {
@@ -335,6 +349,7 @@ func TestFriendlyHelpAndCompletion(t *testing.T) {
 		if err != nil || !strings.Contains(out, "__complete") {
 			t.Fatalf("completion script %s: output=%q error=%v", shell, out, err)
 		}
+		assertPublicHelp(t, out)
 	}
 	for _, args := range [][]string{{"version"}, {"--version"}} {
 		out, err := execute(t, args...)
