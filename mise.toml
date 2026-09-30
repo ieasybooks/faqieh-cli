@@ -14,8 +14,9 @@ description = "Test API discovery and CLI behavior with the race detector"
 run = "go test -race ./..."
 
 [tasks."test:release"]
-description = "Check automatic version increments and retries"
-run = "bash .github/scripts/test-version.sh"
+description = "Check automatic version increments and package manifests"
+env = { PYTHONDONTWRITEBYTECODE = "1" }
+run = ["bash .github/scripts/test-version.sh", "python3 .github/scripts/test-packages.py"]
 
 [tasks.build]
 description = "Build a standalone CLI at tmp/faqieh"

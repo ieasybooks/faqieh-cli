@@ -79,3 +79,21 @@ jobs:
           fi
           gh release upload "$RELEASE_TAG" dist/faqieh-* dist/SHA256SUMS --clobber
           gh release edit "$RELEASE_TAG" --draft=false --latest
+      - name: Check out the Homebrew tap
+        uses: actions/checkout@v7
+        with:
+          repository: ieasybooks/homebrew-tap
+          ref: main
+          path: package-repos/homebrew-tap
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+      - name: Check out the Scoop bucket
+        uses: actions/checkout@v7
+        with:
+          repository: ieasybooks/scoop-bucket
+          ref: main
+          path: package-repos/scoop-bucket
+          ssh-key: ${{ secrets.SCOOP_BUCKET_DEPLOY_KEY }}
+      - name: Update Homebrew and Scoop
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: bash .github/scripts/publish-packages.sh package-repos/homebrew-tap package-repos/scoop-bucket

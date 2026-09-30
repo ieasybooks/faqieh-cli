@@ -5,6 +5,21 @@ Commands follow the [public API spec](https://faqieh.com/api-docs/openapi.yml). 
 
 ## Install
 
+Homebrew (macOS/Linux):
+
+```sh
+brew install ieasybooks/tap/faqieh
+```
+
+Scoop (Windows):
+
+```powershell
+scoop bucket add ieasybooks https://github.com/ieasybooks/scoop-bucket
+scoop install ieasybooks/faqieh
+```
+
+These repositories are private for now. Package-manager installation will work once the tap, bucket, and CLI releases are public.
+
 Download your binary and `SHA256SUMS` from the [latest release](https://github.com/ieasybooks/faqieh-cli/releases/latest).
 
 | Platform | File |
@@ -74,3 +89,4 @@ Keep API operation IDs stable: they define command names.
 Every successful `main` push publishes the next patch: **0.0.1 → 0.0.2 → 0.0.3**.
 Releases include six binaries, checksums, and release notes, with no automatic expiry.
 PRs only run checks. Retrying the same commit reuses its version.
+Each release also updates the [Homebrew tap](https://github.com/ieasybooks/homebrew-tap) and [Scoop bucket](https://github.com/ieasybooks/scoop-bucket) with its version and checksums.
