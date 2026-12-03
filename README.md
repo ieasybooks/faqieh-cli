@@ -18,8 +18,6 @@ scoop bucket add ieasybooks https://github.com/ieasybooks/scoop-bucket
 scoop install ieasybooks/faqieh
 ```
 
-These repositories are private for now. Package-manager installation will work once the tap, bucket, and CLI releases are public.
-
 Download your binary and `SHA256SUMS` from the [latest release](https://github.com/ieasybooks/faqieh-cli/releases/latest).
 
 | Platform | File |
@@ -30,8 +28,6 @@ Download your binary and `SHA256SUMS` from the [latest release](https://github.c
 
 Rename it to `faqieh` (`faqieh.exe` on Windows) and put it on your `PATH`.
 On Linux/macOS, run `chmod +x faqieh`. No Go, Rails, or Mise needed to run it.
-
-The repository is private for now; downloads require repository access.
 
 ## Use
 
