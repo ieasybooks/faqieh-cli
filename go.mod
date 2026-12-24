@@ -3,7 +3,7 @@ module github.com/ieasybooks/faqieh-cli
 go 1.27.0
 
 require (
-	github.com/mattn/go-isatty v0.0.20
+	github.com/mattn/go-isatty v0.0.24
 	github.com/rest-sh/restish/v2 v2.3.0
 )
 
