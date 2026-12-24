@@ -37,12 +37,29 @@ var friendlyFlags = []struct{ name, target, usage string }{
 	{"retry-max-wait", "--rsh-retry-max-wait", "Maximum retry delay, e.g. 1m"},
 }
 
-const tableProjection = `[.body | (if type == "array" then .[] else . end) | .data |
-	if type == "array" then .[]
-	elif type == "object" and (.segments | type) == "array" then .segments[]
-	else . end]`
+const tableProjection = `[.body | (if type == "array" then .[] else . end) |
+	if (.query | type) == "string" and (.data | type) == "object" then
+		(.data as $d | ["speakers","channels","playlists","media","transcripts"] as $order |
+			($order + ($d | keys - $order))[]
+			| . as $type | $d[$type] | select(type == "object" and (.results | type) == "array")
+			| .results[] | . + {type: $type})
+	else
+		.data |
+		if type == "array" then .[]
+		elif type == "object" and (.segments | type) == "array" then .segments[]
+		else . end
+	end]`
 
 const nativeValueFlags = "Hqsocftp"
+
+func isAPICommand(command string) bool {
+	switch command {
+	case "", "help", "completion", "version", "--version", "__complete", "__completeNoDesc":
+		return false
+	default:
+		return true
+	}
+}
 
 func runCLI(cli *restish.CLI, args []string) (err error) {
 	stderr := cli.Stderr
@@ -73,32 +90,39 @@ func runCLI(cli *restish.CLI, args []string) (err error) {
 		// Installation prompts must stream, and actual filesystem paths stay intact.
 		return cli.Run(args)
 	}
-	switch command {
-	case "", "help", "completion", "version", "--version":
-	default:
-		if !help {
-			guarded, err := filter.guardNumbers()
-			if err != nil {
-				return err
-			}
-			cli.AddContentType(jsonContentType(guarded))
-		}
-		defaults := []string{args[0], "--rsh-output-format=" + format, "--rsh-no-paginate=" + strconv.FormatBool(!all)}
-		if all {
-			defaults = append(defaults, "--rsh-collect")
-		}
-		if format == "table" {
-			defaults = append(defaults, "-f", env("RSH_FILTER", tableProjection))
-		}
-		args = append(defaults, args[1:]...)
-		if format == "download" && !help {
-			return runDownload(cli, args)
-		}
-	}
-	if help || command == "" || command == "help" || command == "completion" || command == "version" || command == "--version" {
+	if !isAPICommand(command) {
 		return runInfo(cli, args, command, help)
 	}
-	return cli.Run(args)
+	if !help {
+		guarded, err := filter.guardNumbers()
+		if err != nil {
+			return err
+		}
+		cli.AddContentType(jsonContentType(guarded))
+	}
+	defaults := []string{args[0], "--rsh-output-format=" + format, "--rsh-no-paginate=" + strconv.FormatBool(!all)}
+	if all {
+		defaults = append(defaults, "--rsh-collect")
+	}
+	if format == "table" {
+		defaults = append(defaults, "-f", env("RSH_FILTER", tableProjection))
+	}
+	args = append(defaults, args[1:]...)
+	execute := func() error {
+		switch {
+		case help:
+			return runInfo(cli, args, command, true)
+		case format == "download":
+			return runDownload(cli, args)
+		default:
+			return cli.Run(args)
+		}
+	}
+	err = execute()
+	if isRefreshableUnknownFlag(err) && refreshSpecCache(cli, args) {
+		err = execute()
+	}
+	return err
 }
 
 // Restish requires API values starting with '-' to use --name=value. Preserve

@@ -49,14 +49,48 @@ func env(name, fallback string) string {
 
 type paginationLinks struct{}
 
-// Transcript searches return a numeric cursor without a Link header.
+// Transcript and cross-type search responses paginate via JSON cursors rather
+// than RFC 5988 Link headers.
 func (paginationLinks) ParseLinks(base *url.URL, _ http.Header, body any) []restish.Link {
-	envelope, _ := body.(map[string]any)
-	pagination, _ := envelope["pagination"].(map[string]any)
-	page, ok := pagination["next_page"].(int)
-	if base == nil || !ok || page < 1 {
+	if base == nil {
 		return nil
 	}
+	envelope, _ := body.(map[string]any)
+	if pagination, ok := envelope["pagination"].(map[string]any); ok {
+		if page, ok := pagination["next_page"].(int); ok && page >= 1 {
+			return nextPageLink(base, page)
+		}
+	}
+	if _, ok := envelope["query"].(string); !ok {
+		return nil
+	}
+	sections, ok := envelope["data"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	current := 1
+	if raw := base.Query().Get("page"); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 1 {
+			current = parsed
+		}
+	}
+	next := 0
+	for _, value := range sections {
+		section, ok := value.(map[string]any)
+		if !ok {
+			continue
+		}
+		if page, ok := section["next_page"].(int); ok && page > current && (next == 0 || page < next) {
+			next = page
+		}
+	}
+	if next < 1 {
+		return nil
+	}
+	return nextPageLink(base, next)
+}
+
+func nextPageLink(base *url.URL, page int) []restish.Link {
 	link := *base
 	query := link.Query()
 	query.Set("page", strconv.Itoa(page))

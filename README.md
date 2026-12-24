@@ -33,8 +33,9 @@ On Linux/macOS, run `chmod +x faqieh`. No Go, Rails, or Mise needed to run it.
 
 ```sh
 faqieh list-speakers --table
+faqieh list-playlists --kind course --category fiqh_general --fields id,title,kind,category --table
 faqieh list-media --speaker-id 42 --page 2
-faqieh search 'العلم' --types media,transcripts
+faqieh search 'العلم' --types media,transcripts --kinds course,qa --categories fiqh_general --table
 faqieh get-transcript 123 ar --full
 faqieh get-medium 123 -f '.body.data.id'
 faqieh --help
@@ -45,7 +46,7 @@ faqieh search --help
 
 | Option | Behavior |
 | --- | --- |
-| `--table` | Show rows; transcripts show segments |
+| `--table` | Show rows; transcripts show segments; search flattens sections (omits `facets` and `next_page`) |
 | `--all` | Fetch up to 25 pages |
 | `--all --max-pages N` | Set the page limit; `0` means unlimited |
 | `-f 'EXPRESSION'` | Filter with jq or shorthand |
