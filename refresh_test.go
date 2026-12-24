@@ -172,21 +172,31 @@ func TestUnknownFlagRefreshesSpec(t *testing.T) {
 			}
 		}
 
-		// A truncated spec with zero operations must never replace a working cache.
+		// A truncated spec (zero operations or missing the requested operation)
+		// must never replace a working cache.
 		pathsIdx := strings.Index(fullSpec, "\npaths:")
-		if pathsIdx < 0 {
-			t.Fatal("failed to locate paths: in spec")
+		playlistsIdx := strings.Index(fullSpec, "\n  /playlists:")
+		if pathsIdx < 0 || playlistsIdx < 0 {
+			t.Fatal("failed to locate paths: or /playlists: in spec")
 		}
-		spec.Store(fullSpec[:pathsIdx] + "\n")
-		out, errOut, err := runWithBuffers("list-playlists", "--tabl")
-		if err == nil || !strings.Contains(err.Error(), "unknown flag: --tabl") || out != "" || errOut != "" {
-			t.Fatalf("truncated spec refresh: stdout=%q stderr=%q error=%v", out, errOut, err)
+		for _, tc := range []struct {
+			name, truncated string
+		}{
+			{"zero operations", fullSpec[:pathsIdx] + "\n"},
+			{"partial operations missing playlists", fullSpec[:playlistsIdx] + "\n"},
+		} {
+			before := requests.Load()
+			spec.Store(tc.truncated)
+			out, errOut, err := runWithBuffers("list-playlists", "--tabl")
+			if err == nil || !strings.Contains(err.Error(), "unknown flag: --tabl") || out != "" || errOut != "" || requests.Load() != before+1 {
+				t.Fatalf("%s refresh: requests=%d (want %d) stdout=%q stderr=%q error=%v", tc.name, requests.Load(), before+1, out, errOut, err)
+			}
 		}
 
 		// Offline server fails cleanly and preserves cached spec (proving truncated
 		// refresh did not wipe existing commands).
 		server.Close()
-		out, errOut, err = runWithBuffers("list-playlists", "--still-unknown")
+		out, errOut, err := runWithBuffers("list-playlists", "--still-unknown")
 		if err == nil || !strings.Contains(err.Error(), "unknown flag: --still-unknown") || out != "" || errOut != "" {
 			t.Fatalf("offline unknown flag: stdout=%q stderr=%q error=%v", out, errOut, err)
 		}
@@ -261,17 +271,25 @@ func TestUnknownFlagRefreshesSpec(t *testing.T) {
 
 		// Seed explicit-config cache with staleSpec (no RSH_CACHE_DIR, so Restish
 		// stores it under <cfgDir>/cache/specs/configs/<hash>/faqieh.cbor).
-		if _, err := execute(t, "--rsh-config", cfgPath, "-p", "staging", "--help"); err != nil {
-			t.Fatalf("seed explicit config cache: %v", err)
-		}
-		customSpec.Store(fullSpec)
+		for _, profileFlag := range [][]string{{"-p", "staging"}, {"-p=staging"}, {"-pstaging"}} {
+			customSpecRequests.Store(0)
+			if err := os.RemoveAll(filepath.Join(cfgDir, "cache")); err != nil {
+				t.Fatal(err)
+			}
+			customSpec.Store(staleSpec)
+			if _, err := execute(t, "--rsh-config", cfgPath, "-p", "staging", "--help"); err != nil {
+				t.Fatalf("seed explicit config cache (%v): %v", profileFlag, err)
+			}
+			customSpec.Store(fullSpec)
 
-		out, errOut, err := runWithBuffers("--rsh-config", cfgPath, "-p", "staging", "list-playlists", "--kind", "course")
-		if err != nil || !strings.Contains(out, `"id": 77`) || errOut != "" {
-			t.Fatalf("explicit config/profile refresh failed: stdout=%q stderr=%q error=%v", out, errOut, err)
-		}
-		if defaultSpecRequests.Load() != 0 || customSpecRequests.Load() != 2 {
-			t.Fatalf("unexpected spec requests: default=%d custom=%d", defaultSpecRequests.Load(), customSpecRequests.Load())
+			runArgs := append([]string{"--rsh-config", cfgPath}, append(profileFlag, "list-playlists", "--kind", "course")...)
+			out, errOut, err := runWithBuffers(runArgs...)
+			if err != nil || !strings.Contains(out, `"id": 77`) || errOut != "" {
+				t.Fatalf("explicit config/profile refresh (%v) failed: stdout=%q stderr=%q error=%v", profileFlag, out, errOut, err)
+			}
+			if defaultSpecRequests.Load() != 0 || customSpecRequests.Load() != 2 {
+				t.Fatalf("unexpected spec requests (%v): default=%d custom=%d", profileFlag, defaultSpecRequests.Load(), customSpecRequests.Load())
+			}
 		}
 		if entries, err := os.ReadDir(defaultCache); err != nil || len(entries) != 0 {
 			t.Fatalf("explicit config refresh polluted default cache: entries=%v error=%v", entries, err)

@@ -119,7 +119,7 @@ func runCLI(cli *restish.CLI, args []string) (err error) {
 		}
 	}
 	err = execute()
-	if isRefreshableUnknownFlag(err) && refreshSpecCache(cli, args) {
+	if flagName, ok := isRefreshableUnknownFlag(err); ok && refreshSpecCache(cli, args, command, flagName) {
 		err = execute()
 	}
 	return err
@@ -158,6 +158,11 @@ func friendlyArgs(args []string) (out []string, command, format string, all, hel
 			out = append(out, arg[:2])
 			help = help || arg[:2] == "-h"
 			arg = "-" + arg[2:]
+		}
+		// Restish's pre-Cobra arg scanner keeps the '=' in -p=name; normalize so
+		// promoted-API discovery and Cobra agree on the selected profile.
+		if strings.HasPrefix(arg, "-p=") && len(arg) > 3 {
+			arg = "--rsh-profile=" + strings.TrimPrefix(arg, "-p=")
 		}
 		name, value, hasValue := strings.Cut(arg, "=")
 		for _, flag := range friendlyFlags {

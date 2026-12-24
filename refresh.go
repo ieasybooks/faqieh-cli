@@ -14,24 +14,28 @@ import (
 
 var specSyncEnvMu sync.Mutex
 
-func isRefreshableUnknownFlag(err error) bool {
+func isRefreshableUnknownFlag(err error) (string, bool) {
 	if err == nil {
-		return false
+		return "", false
 	}
 	name, ok := strings.CutPrefix(err.Error(), "unknown flag: --")
 	if !ok {
-		return false
+		return "", false
 	}
 	name, _, _ = strings.Cut(name, ";")
-	return name != "" && !strings.HasPrefix(name, "rsh-")
+	if name == "" || strings.HasPrefix(name, "rsh-") {
+		return "", false
+	}
+	return name, true
 }
 
 // Restish caches discovered specs and auto-refreshes only on unknown commands.
 // Run promoted-API discovery synchronously against an empty isolated cache dir
-// (`__completeNoDesc ""` uses Restish's 3s cancellable discovery context,
-// preserves Cache-Control TTLs, never writes restish.json, and lists the
-// generated commands so an empty/truncated spec never replaces a working cache).
-func refreshSpecCache(target *restish.CLI, args []string) bool {
+// (`__completeNoDesc <command> --<flag>` uses Restish's 3s cancellable
+// discovery context, preserves Cache-Control TTLs, never writes restish.json,
+// and confirms the refreshed spec actually exposes the requested command and
+// flag before promoting it over a working cache).
+func refreshSpecCache(target *restish.CLI, args []string, command, flagName string) bool {
 	if target == nil || target.Paths == nil {
 		return false
 	}
@@ -45,7 +49,7 @@ func refreshSpecCache(target *restish.CLI, args []string) bool {
 	}
 	defer os.RemoveAll(tempCacheDir)
 
-	syncArgs := buildRefreshArgs(args)
+	syncArgs := buildRefreshArgs(args, command, flagName)
 
 	specSyncEnvMu.Lock()
 	defer specSyncEnvMu.Unlock()
@@ -70,7 +74,7 @@ func refreshSpecCache(target *restish.CLI, args []string) bool {
 	if err := syncCLI.Run(syncArgs); err != nil {
 		return false
 	}
-	if !hasGeneratedOperations(out.String()) {
+	if !hasExactCompletion(out.String(), "--"+flagName) {
 		return false
 	}
 	return promoteSpecCache(syncCLI.Paths.SpecCache(), destSpecDir)
@@ -78,7 +82,7 @@ func refreshSpecCache(target *restish.CLI, args []string) bool {
 
 // Preserve invocation-level config and profile selection so refresh fetches
 // from the same spec source and caches under the same explicit-config path.
-func buildRefreshArgs(args []string) []string {
+func buildRefreshArgs(args []string, command, flagName string) []string {
 	var configPath, profileName string
 	for i := 1; i < len(args); i++ {
 		arg := args[i]
@@ -107,7 +111,7 @@ func buildRefreshArgs(args []string) []string {
 				}
 			}
 		case strings.HasPrefix(arg, "-p") && len(arg) > 2:
-			if value := strings.TrimPrefix(arg, "-p"); value != "" {
+			if value := strings.TrimPrefix(strings.TrimPrefix(arg, "-p"), "="); value != "" {
 				profileName = value
 			}
 		case nativeFlagTakesValue(arg):
@@ -123,16 +127,14 @@ func buildRefreshArgs(args []string) []string {
 	if profileName != "" {
 		syncArgs = append(syncArgs, "--rsh-profile="+profileName)
 	}
-	return append(syncArgs, "__completeNoDesc", "")
+	return append(syncArgs, "__completeNoDesc", command, "--"+flagName)
 }
 
-func hasGeneratedOperations(output string) bool {
+func hasExactCompletion(output, want string) bool {
 	for _, line := range strings.Split(output, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, ":") || line == "help" || line == "completion" {
-			continue
+		if strings.TrimSpace(line) == want {
+			return true
 		}
-		return true
 	}
 	return false
 }
