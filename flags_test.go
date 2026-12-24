@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -41,20 +40,16 @@ func TestAllPageLimit(t *testing.T) {
 	} {
 		t.Run(strings.Join(tc.flags, " "), func(t *testing.T) {
 			calls.Store(0)
-			cli := newCLI()
-			cli.SetSignalHandling(false)
-			var stdout, stderr bytes.Buffer
-			cli.Stdin, cli.Stdout, cli.Stderr = strings.NewReader(""), &stdout, &stderr
-			args := append([]string{"faqieh", "list-speakers", "--no-cache", "--retry=0", "--timeout=2s"}, tc.flags...)
-			if err := runCLI(cli, args); err != nil {
+			stdout, stderr, err := runWithBuffers(append([]string{"list-speakers"}, tc.flags...)...)
+			if err != nil {
 				t.Fatal(err)
 			}
 			var pages []json.RawMessage
-			if err := json.Unmarshal(stdout.Bytes(), &pages); err != nil || len(pages) != tc.pages || calls.Load() != int32(tc.pages) {
-				t.Fatalf("expected %d pages: calls=%d output=%s error=%v", tc.pages, calls.Load(), stdout.String(), err)
+			if err := json.Unmarshal([]byte(stdout), &pages); err != nil || len(pages) != tc.pages || calls.Load() != int32(tc.pages) {
+				t.Fatalf("expected %d pages: calls=%d output=%s error=%v", tc.pages, calls.Load(), stdout, err)
 			}
-			if warned := strings.Contains(stderr.String(), "pagination stopped"); warned != (tc.pages < 26) {
-				t.Fatalf("unexpected pagination warning: %q", stderr.String())
+			if warned := strings.Contains(stderr, "pagination stopped"); warned != (tc.pages < 26) {
+				t.Fatalf("unexpected pagination warning: %q", stderr)
 			}
 		})
 	}

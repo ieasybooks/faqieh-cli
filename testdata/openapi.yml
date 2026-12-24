@@ -14,6 +14,11 @@
 #   - Collection (`/resource`) listed before element (`/resource/{id}`).
 #   - Each operation declares: operationId, tags, summary, parameters, responses.
 #   - Stable camelCase operationIds become kebab-case commands in the CLI.
+#   - Query parameter descriptions are reused verbatim by MCP tool schemas
+#     (`Mcp::ToolSchema`) and parsed by the CLI's flag help, which treats the
+#     first backticked token as the CLI value placeholder and leaves later
+#     backticks literal — use at most one backticked example value per query
+#     parameter description (never backtick other param or section names).
 #   - Responses always cover the success status and every error status the
 #     operation can actually emit (400 / 404 / 429); never document statuses
 #     the controller can't produce.
@@ -54,7 +59,16 @@ info:
     Transcript downloads return files, errors use an `{ "error": ... }` envelope,
     and a PDF that is still being prepared returns a JSON `status` object.
 
-    No authentication is required. Requests are rate limited per IP address.
+    No authentication is required. Requests are rate limited per IP address:
+    300 per minute per controller (list/detail share an allowance), with these
+    additional operation limits:
+    - 60 searches per minute, shared across `/search`, catalog `q` searches,
+      transcript searches and the equivalent MCP tools.
+    - 60 paginated transcript reads per minute, shared with MCP `get_transcript`.
+    - 10 exports per minute, shared across `full=true` and TXT/SRT/PDF downloads,
+      regardless of media ID, language or format. With `q`, transcript search
+      takes precedence over `full=true` and uses the search/read allowances.
+    Rate-limit responses include `Retry-After: 60`.
 
     ## Conventions
     - **Pagination:** `?page=` and `?per_page=` (max 100). Search-mode
@@ -67,8 +81,15 @@ info:
     - **Partial response:** `?fields=a,b` returns only the listed attributes
       (`id` is always included).
     - **Embedding:** `?embed=speakers,channels` inlines related resources.
+    - **Resource URLs:** `url` links to the localized Faqieh webpage for speakers,
+      channels, playlists, and media. Channels, playlists, and media also expose
+      `source_url` for the original source; it equals `url` when `platform` is
+      `faqieh`. Clients that used `url` for the source should use `source_url`.
+      Transcript summaries and details include the recording's webpage `url`;
+      transcript segments and transcript search hits include a timestamped `url`
+      pointing to the recording at the segment's start time.
     - **Localization:** `?locale=ar|en` or the `Accept-Language` header
-      (default `ar`); affects localized labels only, not search relevance.
+      (default `ar`); affects labels and webpage URLs, not search relevance.
 servers:
   - url: /api/v1
     description: Version 1
@@ -181,14 +202,26 @@ paths:
           in: query
           description: >-
             Filter to playlists linked to this speaker. Takes precedence over
-            `channel_id`; an unknown id returns 404.
+            channel_id; an unknown id returns 404.
           schema: { type: integer }
         - name: channel_id
           in: query
           description: >-
             Filter to playlists linked to this channel. Ignored when
-            `speaker_id` is present; an unknown id returns 404.
+            speaker_id is present; an unknown id returns 404.
           schema: { type: integer }
+        - name: kind
+          in: query
+          description: >-
+            Filter to playlists with this public kind (e.g. `course`).
+            Unsupported values return 400.
+          schema: { $ref: "#/components/schemas/PlaylistKind" }
+        - name: category
+          in: query
+          description: >-
+            Filter to playlists in this public subject category (e.g.
+            `fiqh_general`). Unsupported values return 400.
+          schema: { $ref: "#/components/schemas/PlaylistCategory" }
       responses:
         "200":
           $ref: "#/components/responses/PlaylistCollection"
@@ -225,6 +258,9 @@ paths:
       summary: List media
       description: >-
         Browse media by publication date, or search by relevance using q.
+        Optionally filter by speaker, channel, playlist, playlist kind, or
+        playlist category (matching media linked to any playlist with the
+        requested public classification).
       parameters:
         - $ref: "#/components/parameters/Query"
         - $ref: "#/components/parameters/Page"
@@ -236,7 +272,7 @@ paths:
           in: query
           description: >-
             Filter to media linked to this speaker. Takes precedence over
-            `channel_id` and `playlist_id`. The selected (highest-priority)
+            channel_id and playlist_id. The selected (highest-priority)
             filter 404s on an unknown id; ignored lower-priority params are
             not validated.
           schema: { type: integer }
@@ -244,14 +280,28 @@ paths:
           in: query
           description: >-
             Filter to media linked to this channel. Takes precedence over
-            `playlist_id`; ignored when `speaker_id` is present.
+            playlist_id; ignored when speaker_id is present.
           schema: { type: integer }
         - name: playlist_id
           in: query
           description: >-
-            Filter to media linked to this playlist. Ignored when `speaker_id`
-            or `channel_id` is present.
+            Filter to media linked to this playlist. Ignored when speaker_id
+            or channel_id is present.
           schema: { type: integer }
+        - name: kind
+          in: query
+          description: >-
+            Filter to media belonging to at least one playlist with this public
+            kind (e.g. `course`). Can be combined with category and an owner
+            filter.
+          schema: { $ref: "#/components/schemas/PlaylistKind" }
+        - name: category
+          in: query
+          description: >-
+            Filter to media belonging to at least one playlist with this public
+            subject category (e.g. `fiqh_general`). Can be combined with kind
+            and an owner filter.
+          schema: { $ref: "#/components/schemas/PlaylistCategory" }
       responses:
         "200":
           $ref: "#/components/responses/MediumCollection"
@@ -345,7 +395,9 @@ paths:
       description: |
         Text and SRT are generated on the fly. The PDF is rendered
         asynchronously and cached: when it is not yet ready the endpoint
-        returns `202 Accepted` with a `preparing` status — poll again shortly.
+        returns `202 Accepted` with a `preparing` status and `Retry-After: 15`.
+        Wait at least 15 seconds before polling. All formats share the 10/minute
+        export allowance with full transcript JSON responses.
       parameters:
         - $ref: "#/components/parameters/MediumId"
         - $ref: "#/components/parameters/Language"
@@ -365,7 +417,11 @@ paths:
             application/pdf:
               schema: { type: string, format: binary }
         "202":
-          description: The PDF is being generated; retry shortly.
+          description: The PDF is being generated; retry after 15 seconds.
+          headers:
+            Retry-After:
+              description: Seconds to wait before polling again.
+              schema: { type: string, enum: ["15"] }
           content:
             application/json:
               schema:
@@ -387,13 +443,16 @@ paths:
         to continue, following each section's `next_page` until null.
         Restrict types with `?types=`.
 
-        `speaker_ids[]` / `channel_ids[]` filter the `media`, `playlists`, and
-        `transcripts` sections; `playlist_ids[]` filters `media` and
-        `transcripts`. Ids within one filter are ORed, filters are ANDed.
+        `speaker_ids[]`, `channel_ids[]`, `kinds[]`, and `categories[]` filter
+        the `media`, `playlists`, and `transcripts` sections (`media` and
+        `transcripts` match across the union of each medium's playlists);
+        `playlist_ids[]` filters `media` and `transcripts`.
+        Values within one filter are ORed, filters are ANDed. `q` is always
+        required (enum filters do not enable queryless browse here).
         The `speakers` and `channels` sections ignore them.
-        Filter ids are constraints, not resources: unknown or out-of-range ids
-        match nothing instead of returning 404.
-        Each filter accepts at most 100 IDs. Oversized selections are rejected
+        Filter values are constraints, not resources: unknown, out-of-range, or
+        non-public values match nothing instead of returning 404.
+        Each filter accepts at most 100 values. Oversized selections are rejected
         before searching, without truncation.
 
         `published_from` / `published_to` filter `media` and `transcripts` by
@@ -421,8 +480,8 @@ paths:
         - name: types
           in: query
           description: >-
-            Comma-separated subset of `speakers,channels,playlists,media,transcripts`.
-            Defaults to all.
+            Comma-separated subset of speakers, channels, playlists, media, and
+            transcripts (e.g. `media,transcripts`). Defaults to all.
           schema: { type: string }
         - $ref: "#/components/parameters/Page"
         - name: speaker_ids[]
@@ -443,11 +502,33 @@ paths:
           in: query
           description: >-
             Only return media and transcript results belonging to any of these
-            playlists. The `playlists` section ignores it.
+            playlists. The playlists section ignores it.
           schema:
             type: array
             maxItems: 100
             items: { type: integer }
+        - name: kinds[]
+          in: query
+          description: >-
+            Only return playlist, media, and transcript results matching any of
+            these public playlist kinds (e.g. `course`); media and transcripts
+            match across the union of each medium's playlists. The speakers and
+            channels sections ignore it.
+          schema:
+            type: array
+            maxItems: 100
+            items: { $ref: "#/components/schemas/PlaylistKind" }
+        - name: categories[]
+          in: query
+          description: >-
+            Only return playlist, media, and transcript results matching any of
+            these public playlist subject categories (e.g. `fiqh_general`);
+            media and transcripts match across the union of each medium's
+            playlists. The speakers and channels sections ignore it.
+          schema:
+            type: array
+            maxItems: 100
+            items: { $ref: "#/components/schemas/PlaylistCategory" }
         - name: published_from
           in: query
           description: >-
@@ -527,8 +608,8 @@ components:
       name: page
       in: query
       description: >-
-        Page number. Search-mode requests (with `q`) are clamped to page 100;
-        `current_page` in the response reflects the served page.
+        Page number. Search-mode requests (with q) are clamped to page 100;
+        current_page in the response reflects the served page.
       schema: { type: integer, minimum: 1 }
     PerPage:
       name: per_page
@@ -537,7 +618,7 @@ components:
     Fields:
       name: fields
       in: query
-      description: Comma-separated attribute whitelist; `id` is always included.
+      description: Comma-separated attribute whitelist (e.g. `id,url`); id is always included.
       schema: { type: string }
     Embed:
       name: embed
@@ -547,6 +628,7 @@ components:
     Locale:
       name: locale
       in: query
+      description: Response locale (ar or en) for localized labels and webpage URLs. Defaults to ar.
       schema: { type: string, enum: [ar, en] }
     IncludeEmpty:
       name: include_empty
@@ -615,6 +697,10 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     TooManyRequests:
       description: Rate limit exceeded
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying.
+          schema: { type: string, enum: ["60"] }
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -658,6 +744,10 @@ components:
         id: { type: integer }
         name: { type: string }
         bio: { type: string, nullable: true }
+        url:
+          type: string
+          format: uri
+          description: Localized Faqieh webpage URL for this speaker.
         countries:
           type: array
           description: Country codes and localized names, ordered by ISO code. Names follow the response locale. An empty array means unassigned.
@@ -696,7 +786,14 @@ components:
         playlists_count: { type: integer }
         speakers_count: { type: integer }
         platform_label: { type: string }
-        url: { type: string, nullable: true }
+        url:
+          type: string
+          format: uri
+          description: Localized Faqieh webpage URL for this channel.
+        source_url:
+          type: string
+          format: uri
+          description: Original source URL; equals url when platform is faqieh.
         profile_urls:
           $ref: "#/components/schemas/ImageUrls"
         cover_url: { type: string, nullable: true }
@@ -721,7 +818,80 @@ components:
         channels_count: { type: integer }
         speakers_count: { type: integer }
         platform_label: { type: string }
-        url: { type: string, nullable: true }
+        kind:
+          type: string
+          nullable: true
+          description: >-
+            Public playlist format kind, or null when unclassified or not
+            publicly categorized.
+          enum:
+            - course
+            - book_reading
+            - programs
+            - podcast
+            - talks
+            - qa
+            - quran_recitation
+            - highlights
+            - null
+        kind_label:
+          type: string
+          nullable: true
+          description: Localized display label for kind, or null when kind is null.
+        category:
+          type: string
+          nullable: true
+          description: >-
+            Public subject category, or null when unclassified or not publicly
+            categorized.
+          enum:
+            - aqeedah
+            - tazkiyah
+            - tafsir
+            - quran_sciences
+            - tajwid_qiraat
+            - hadith_sharh
+            - hadith_sciences
+            - hadith_ilal
+            - sunnah_general
+            - usul_al_fiqh
+            - fiqh_qawaid
+            - fiqh_general
+            - fiqh_hanafi
+            - fiqh_maliki
+            - fiqh_shafii
+            - fiqh_hanbali
+            - faraid_wills
+            - islamic_economics
+            - islamic_politics
+            - seerah
+            - history_biographies
+            - nahw_sarf
+            - balaghah
+            - poetry_literature
+            - arabic_general
+            - intellectual_issues
+            - atheism
+            - feminism
+            - evolution
+            - family_society
+            - knowledge_methodology
+            - logic
+            - psychology
+            - other_sciences
+            - null
+        category_label:
+          type: string
+          nullable: true
+          description: Localized display label for category, or null when category is null.
+        url:
+          type: string
+          format: uri
+          description: Localized Faqieh webpage URL for this playlist.
+        source_url:
+          type: string
+          format: uri
+          description: Original source URL; equals url when platform is faqieh.
         thumbnail_urls:
           $ref: "#/components/schemas/ImageUrls"
         speakers:
@@ -748,7 +918,14 @@ components:
         channels_count: { type: integer }
         playlists_count: { type: integer }
         platform_label: { type: string }
-        url: { type: string, nullable: true }
+        url:
+          type: string
+          format: uri
+          description: Localized Faqieh webpage URL for this recording.
+        source_url:
+          type: string
+          format: uri
+          description: Original source URL; equals url when platform is faqieh.
         duration_label: { type: string, nullable: true }
         has_audio: { type: boolean }
         has_transcript: { type: boolean }
@@ -782,17 +959,25 @@ components:
         pdf: { type: string, format: uri }
     TranscriptSummary:
       type: object
-      required: [language, download_urls]
+      required: [language, url, download_urls]
       properties:
         language: { type: string }
+        url:
+          type: string
+          format: uri
+          description: Localized Faqieh webpage URL for the recording containing this transcript.
         segments_count: { type: integer }
         download_urls: { $ref: "#/components/schemas/DownloadUrls" }
     TranscriptDetail:
       type: object
-      required: [language, medium_id, segments_count, download_urls, segments]
+      required: [language, medium_id, url, segments_count, download_urls, segments]
       properties:
         language: { type: string }
         medium_id: { type: integer }
+        url:
+          type: string
+          format: uri
+          description: Localized Faqieh webpage URL for the recording containing this transcript.
         segments_count: { type: integer }
         download_urls: { $ref: "#/components/schemas/DownloadUrls" }
         segments:
@@ -803,6 +988,10 @@ components:
       required: [id]
       properties:
         id: { type: integer }
+        url:
+          type: string
+          format: uri
+          description: Localized Faqieh webpage URL with t set to the segment's start time in seconds.
         content: { type: string, nullable: true }
         highlighted_content:
           type: string
@@ -821,10 +1010,15 @@ components:
         includes `transcripts`. Carries enough context (`medium_id`,
         `medium_title`, `medium_url`, `transcript_id`, `language`,
         `transcript_url`) for a client to navigate back to the medium
-        or fetch the surrounding transcript.
-      required: [id, transcript_id, language, medium_id, medium_title, medium_url, transcript_url]
+        or fetch the surrounding transcript. Use `url` for a timestamped
+        Faqieh webpage link; `medium_url` and `transcript_url` are API endpoints.
+      required: [id, url, transcript_id, language, medium_id, medium_title, medium_url, transcript_url]
       properties:
         id: { type: integer }
+        url:
+          type: string
+          format: uri
+          description: Localized Faqieh webpage URL with t set to the segment's start time in seconds.
         content: { type: string, nullable: true }
         highlighted_content:
           type: string
@@ -854,8 +1048,9 @@ components:
           type: object
           description: >-
             Present only with `?facets=true`, and only on the filterable
-            sections (`media`, `playlists`, `transcripts`).
-          required: [speakers, channels]
+            sections (`media`, `playlists`, `transcripts`). `playlists` appears
+            only on `media` and `transcripts`.
+          required: [speakers, channels, kinds, categories]
           additionalProperties: false
           properties:
             speakers:
@@ -870,6 +1065,14 @@ components:
               type: array
               maxItems: 50
               items: { $ref: "#/components/schemas/FacetOption" }
+            kinds:
+              type: array
+              maxItems: 50
+              items: { $ref: "#/components/schemas/EnumFacetOption" }
+            categories:
+              type: array
+              maxItems: 50
+              items: { $ref: "#/components/schemas/EnumFacetOption" }
     FacetOption:
       type: object
       required: [id, name, count]
@@ -878,3 +1081,59 @@ components:
         id: { type: integer }
         name: { type: string }
         count: { type: integer }
+    EnumFacetOption:
+      type: object
+      required: [value, label, count]
+      additionalProperties: false
+      properties:
+        value: { type: string }
+        label: { type: string }
+        count: { type: integer }
+    PlaylistKind:
+      type: string
+      enum:
+        - course
+        - book_reading
+        - programs
+        - podcast
+        - talks
+        - qa
+        - quran_recitation
+        - highlights
+    PlaylistCategory:
+      type: string
+      enum:
+        - aqeedah
+        - tazkiyah
+        - tafsir
+        - quran_sciences
+        - tajwid_qiraat
+        - hadith_sharh
+        - hadith_sciences
+        - hadith_ilal
+        - sunnah_general
+        - usul_al_fiqh
+        - fiqh_qawaid
+        - fiqh_general
+        - fiqh_hanafi
+        - fiqh_maliki
+        - fiqh_shafii
+        - fiqh_hanbali
+        - faraid_wills
+        - islamic_economics
+        - islamic_politics
+        - seerah
+        - history_biographies
+        - nahw_sarf
+        - balaghah
+        - poetry_literature
+        - arabic_general
+        - intellectual_issues
+        - atheism
+        - feminism
+        - evolution
+        - family_society
+        - knowledge_methodology
+        - logic
+        - psychology
+        - other_sciences

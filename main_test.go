@@ -14,18 +14,33 @@ import (
 	"testing"
 )
 
-func execute(t *testing.T, args ...string) (string, error) {
-	t.Helper()
+func runWithBuffers(args ...string) (stdout, stderr string, err error) {
 	cli := newCLI()
 	cli.SetSignalHandling(false)
-	var stdout, stderr bytes.Buffer
-	cli.Stdin, cli.Stdout, cli.Stderr = strings.NewReader(""), &stdout, &stderr
+	var outBuf, errBuf bytes.Buffer
+	cli.Stdin, cli.Stdout, cli.Stderr = strings.NewReader(""), &outBuf, &errBuf
 	args = append([]string{"faqieh", "--retry", "0", "--timeout", "2s", "--no-cache"}, args...)
-	err := runCLI(cli, args)
-	if stderr.Len() > 0 {
-		t.Log(stderr.String())
+	err = runCLI(cli, args)
+	return outBuf.String(), errBuf.String(), err
+}
+
+func execute(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	stdout, stderr, err := runWithBuffers(args...)
+	if stderr != "" {
+		t.Log(stderr)
 	}
-	return stdout.String(), err
+	return stdout, err
+}
+
+func scrubRestishEnv(t *testing.T) {
+	t.Helper()
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(name, "RSH_") {
+			t.Setenv(name, "")
+		}
+	}
 }
 
 func testAPI(t *testing.T, handler http.HandlerFunc) (*httptest.Server, *atomic.Value, *atomic.Int32) {
@@ -49,12 +64,7 @@ func testAPI(t *testing.T, handler http.HandlerFunc) (*httptest.Server, *atomic.
 		handler(w, r)
 	}))
 	t.Cleanup(server.Close)
-	for _, entry := range os.Environ() {
-		name, _, _ := strings.Cut(entry, "=")
-		if strings.HasPrefix(name, "RSH_") {
-			t.Setenv(name, "")
-		}
-	}
+	scrubRestishEnv(t)
 	t.Setenv("RSH_CONFIG_DIR", t.TempDir())
 	t.Setenv("RSH_CACHE_DIR", t.TempDir())
 	t.Setenv("FAQIEH_BASE_URL", server.URL+"/api/v1")
@@ -102,24 +112,162 @@ func TestSearchEncodesUnicodeAndFilters(t *testing.T) {
 	want := url.Values{
 		"q": {"العلم & النص"}, "speaker_ids[]": {"1", "2", "3"},
 		"channel_ids[]": {"4"}, "playlist_ids[]": {"5", "6"},
+		"kinds[]": {"course", "qa"}, "categories[]": {"fiqh_general", "aqeedah"},
 		"facets": {"false"}, "duration_min": {"0"}, "published_from": {"2026-01-01"},
 	}
 	testAPI(t, func(w http.ResponseWriter, r *http.Request) {
 		if got := r.URL.Query(); !reflect.DeepEqual(got, want) {
 			t.Errorf("query=%v, want %v", got, want)
 		}
-		fmt.Fprint(w, `{"data":{}}`)
+		fmt.Fprint(w, `{"query":"العلم & النص","data":{}}`)
 	})
-	for _, ids := range [][]string{
-		{"--speaker-ids", "1,2,3"},
-		{"--speaker-ids", "1", "--speaker-ids", "2", "--speaker-ids", "3"},
+	for _, extra := range [][]string{
+		{"--speaker-ids", "1,2,3", "--kinds", "course,qa", "--categories", "fiqh_general,aqeedah"},
+		{"--speaker-ids", "1", "--speaker-ids", "2", "--speaker-ids", "3",
+			"--kinds", "course", "--kinds", "qa",
+			"--categories", "fiqh_general", "--categories", "aqeedah"},
 	} {
 		args := []string{"search", "العلم & النص", "--channel-ids", "4", "--playlist-ids", "5,6",
 			"--facets=false", "--duration-min", "0", "--published-from", "2026-01-01"}
-		if _, err := execute(t, append(args, ids...)...); err != nil {
+		if _, err := execute(t, append(args, extra...)...); err != nil {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestListClassificationFilters(t *testing.T) {
+	t.Run("playlists json and table with nulls", func(t *testing.T) {
+		testAPI(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/v1/playlists" || r.URL.Query().Get("kind") != "course" || r.URL.Query().Get("category") != "aqeedah" {
+				t.Errorf("unexpected request: %s", r.URL)
+			}
+			fmt.Fprint(w, `{"data":[{"id":9007199254740993,"title":"شرح العقيدة","kind":"course","category":"aqeedah"},{"id":9007199254740994,"title":"غير مصنف","kind":null,"category":null}]}`)
+		})
+		out, err := execute(t, "list-playlists", "--kind", "course", "--category", "aqeedah")
+		if err != nil || !strings.Contains(out, `"kind": "course"`) || !strings.Contains(out, `"kind": null`) {
+			t.Fatalf("json output=%q error=%v", out, err)
+		}
+		table, err := execute(t, "list-playlists", "--kind", "course", "--category", "aqeedah", "--table")
+		if err != nil || !strings.Contains(table, "9007199254740993") || !strings.Contains(table, "غير مصنف") {
+			t.Fatalf("table output=%q error=%v", table, err)
+		}
+	})
+	t.Run("media", func(t *testing.T) {
+		testAPI(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/api/v1/media" || r.URL.Query().Get("kind") != "course" || r.URL.Query().Get("category") != "fiqh_general" {
+				t.Errorf("unexpected request: %s", r.URL)
+			}
+			fmt.Fprint(w, `{"data":[{"id":9007199254740993,"title":"درس الزكاة"}]}`)
+		})
+		out, err := execute(t, "list-media", "--kind", "course", "--category", "fiqh_general", "--table")
+		if err != nil || !strings.Contains(out, "9007199254740993") || !strings.Contains(out, "درس الزكاة") {
+			t.Fatalf("output=%q error=%v", out, err)
+		}
+	})
+}
+
+func TestSearchTableAndAllPagination(t *testing.T) {
+	t.Run("multi-section order omits facets and preserves 64-bit ids", func(t *testing.T) {
+		testAPI(t, func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprint(w, `{
+				"query": "الزكاة",
+				"data": {
+					"transcripts": {"results": [{"id": 9007199254740995, "content": "نص التفريغ"}], "next_page": 2, "facets": {"kinds": [{"value": "course", "count": 4}]}},
+					"books": {"results": [{"id": 9007199254740996, "title": "كتاب مستقبلي"}], "next_page": null},
+					"speakers": {"results": [{"id": 9007199254740993, "name": "الشيخ الأول"}], "next_page": null},
+					"playlists": {"results": [{"id": 9007199254740994, "title": "شرح الفقه", "kind": "course", "type": "overwritten"}], "next_page": null, "facets": {"categories": []}}
+				}
+			}`)
+		})
+		out, err := execute(t, "search", "الزكاة", "--table")
+		if err != nil {
+			t.Fatalf("output=%q error=%v", out, err)
+		}
+		if strings.Contains(out, "next_page") || strings.Contains(out, "facets") || strings.Contains(out, "map[") || strings.Contains(out, "overwritten") {
+			t.Fatalf("search table leaked metadata or clobbered type: %s", out)
+		}
+		for _, section := range []string{"speakers", "playlists", "transcripts", "books"} {
+			if !strings.Contains(out, section) {
+				t.Fatalf("search table missing injected type %q:\n%s", section, out)
+			}
+		}
+		speakerIdx := strings.Index(out, "9007199254740993")
+		playlistIdx := strings.Index(out, "9007199254740994")
+		transcriptIdx := strings.Index(out, "9007199254740995")
+		bookIdx := strings.Index(out, "9007199254740996")
+		if !(speakerIdx >= 0 && speakerIdx < playlistIdx && playlistIdx < transcriptIdx && transcriptIdx < bookIdx) {
+			t.Fatalf("unexpected section order in table:\n%s", out)
+		}
+	})
+
+	t.Run("empty results and empty data", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, body string
+		}{
+			{"empty sections", `{"query":"الزكاة","data":{"playlists":{"results":[],"next_page":null}}}`},
+			{"empty data object", `{"query":"الزكاة","data":{}}`},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				testAPI(t, func(w http.ResponseWriter, r *http.Request) {
+					fmt.Fprint(w, tc.body)
+				})
+				out, err := execute(t, "search", "الزكاة", "--table")
+				if err != nil || strings.Contains(out, "next_page") || strings.Contains(out, "map[") {
+					t.Fatalf("output=%q error=%v", out, err)
+				}
+			})
+		}
+	})
+
+	t.Run("all pagination follows mixed section next_page and stops on guard", func(t *testing.T) {
+		var calls atomic.Int32
+		testAPI(t, func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			q := r.URL.Query()
+			if q.Get("q") != "الزكاة" || !reflect.DeepEqual(q["kinds[]"], []string{"course"}) {
+				t.Errorf("pagination lost filters: %s", r.URL)
+			}
+			switch q.Get("page") {
+			case "", "1":
+				fmt.Fprint(w, `{"query":"الزكاة","data":{"playlists":{"results":[{"id":9007199254740993,"title":"أول"}],"next_page":2},"media":{"results":[{"id":10,"title":"مادة 1"}],"next_page":3}}}`)
+			case "2":
+				fmt.Fprint(w, `{"query":"الزكاة","data":{"playlists":{"results":[{"id":9007199254740994,"title":"ثاني"}],"next_page":null},"media":{"results":[{"id":11,"title":"مادة 2"}],"next_page":3}}}`)
+			case "3":
+				fmt.Fprint(w, `{"query":"الزكاة","data":{"playlists":{"results":[],"next_page":null},"media":{"results":[{"id":12,"title":"مادة 3"}],"next_page":3}}}`)
+			default:
+				t.Errorf("unexpected page: %s", r.URL)
+			}
+		})
+		out, err := execute(t, "search", "الزكاة", "--kinds", "course", "--all", "--table")
+		if err != nil || calls.Load() != 3 {
+			t.Fatalf("calls=%d output=%q error=%v", calls.Load(), out, err)
+		}
+		for _, want := range []string{"9007199254740993", "9007199254740994", "مادة 1", "مادة 2", "مادة 3"} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("missing %q in paginated search table:\n%s", want, out)
+			}
+		}
+		calls.Store(0)
+		if _, err := execute(t, "search", "الزكاة", "--kinds", "course", "--page", "3", "--all"); err != nil || calls.Load() != 1 {
+			t.Fatalf("non-advancing next_page did not stop: calls=%d error=%v", calls.Load(), err)
+		}
+	})
+
+	t.Run("all pagination falls through empty top-level pagination object to section cursors", func(t *testing.T) {
+		var calls atomic.Int32
+		testAPI(t, func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			if r.URL.Query().Get("page") == "2" {
+				fmt.Fprint(w, `{"query":"الزكاة","pagination":{},"data":{"playlists":{"results":[{"id":2,"title":"ثاني"}],"next_page":null}}}`)
+				return
+			}
+			fmt.Fprint(w, `{"query":"الزكاة","pagination":{},"data":{"playlists":{"results":[{"id":1,"title":"أول"}],"next_page":2}}}`)
+		})
+		out, err := execute(t, "search", "الزكاة", "--all", "--table")
+		if err != nil || calls.Load() != 2 || !strings.Contains(out, "أول") || !strings.Contains(out, "ثاني") {
+			t.Fatalf("empty pagination object stopped search --all: calls=%d output=%q error=%v", calls.Load(), out, err)
+		}
+	})
 }
 
 func TestIntegerPrecision(t *testing.T) {
